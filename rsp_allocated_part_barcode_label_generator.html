@@ -1,0 +1,1747 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RSP Allocated Part & Barcode Label Generator</title>
+  
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- SheetJS (XLSX) via CDN untuk membaca & menulis file Excel (.xlsx, .xls, .csv) -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+
+  <!-- JsBarcode via CDN untuk merender Barcode Code 39 asli yang dapat dipindai scanner -->
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+
+  <style>
+    /* Pengaturan tampilan layar & cetak */
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+
+    /* =====================================================================
+       SPESIFIKASI FISIK KERTAS STIKER TOM & JERRY NO. 121
+       - Ukuran Lembar Kertas : 153mm (lebar) x 200mm (tinggi)
+       - Susunan Stiker      : 2 kolom x 5 baris = 10 stiker per lembar
+       - Ukuran Per Stiker   : 75mm (lebar) x 38mm (tinggi)
+       - Margin Kertas       : Atas/Bawah 2mm, Kiri/Kanan 1mm
+       - Jarak Antar Stiker  : Kolom 1mm, Baris 1.5mm
+       ===================================================================== */
+    .tj121-sheet {
+      width: 153mm;
+      height: 200mm;
+      padding: 2mm 1mm;
+      background: #ffffff;
+      box-sizing: border-box;
+      display: grid;
+      grid-template-columns: repeat(2, 75mm);
+      grid-template-rows: repeat(5, 38mm);
+      column-gap: 1mm;
+      row-gap: 1.5mm;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* Tampilan lembar stiker di layar monitor (efek kertas fisik) */
+    @media screen {
+      .tj121-sheet-wrapper {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        margin-bottom: 1.5rem;
+      }
+
+      .tj121-sheet {
+        box-shadow: 0 12px 30px -6px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(148, 163, 184, 0.45);
+        border-radius: 2px;
+      }
+    }
+
+    /* Kotak individu stiker Tom & Jerry No. 121 (75mm x 38mm) */
+    .tj121-sticker {
+      width: 75mm;
+      height: 38mm;
+      box-sizing: border-box;
+      padding: 1.1mm 1.6mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+      position: relative;
+      background: #ffffff;
+      border-radius: 1.5mm;
+      transition: background-color 0.15s ease;
+    }
+
+    /* Mode Garis Batas / Guide Border (untuk tes print HVS atau pratinjau layar) */
+    .tj121-sticker.guide-border-on {
+      border: 0.35mm dashed #64748b;
+    }
+
+    .tj121-sticker.guide-border-off {
+      border: 0.35mm solid transparent;
+    }
+
+    /* Pada layar monitor, tetap beri garis tipis samar saat Border Off agar batas stiker terlihat */
+    @media screen {
+      .tj121-sticker.guide-border-off {
+        border: 0.25mm dotted #cbd5e1;
+      }
+      .tj121-sticker:hover {
+        background-color: #f8fafc;
+      }
+    }
+
+    /* Slot stiker kosong (offset / terpakai sebelumnya) */
+    .tj121-sticker.slot-skipped {
+      background-color: #f8fafc;
+    }
+
+    @media print {
+      .tj121-sticker.slot-skipped {
+        background-color: transparent !important;
+        border-color: transparent !important;
+      }
+    }
+
+    .barcode-svg {
+      max-width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    /* Scrollbar halus untuk tabel data besar */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #e2e8f0;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #94a3b8;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #64748b;
+    }
+
+    /* =====================================================================
+       PENGATURAN KHUSUS CETAK (@media print) - SKALA 1:1 TOM & JERRY NO. 121
+       ===================================================================== */
+    @media print {
+      @page {
+        size: 153mm 200mm;
+        margin: 0;
+      }
+
+      html, body {
+        width: 153mm !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+
+      /* Sembunyikan seluruh antarmuka web kecuali area lembar cetak */
+      .no-print {
+        display: none !important;
+      }
+
+      main {
+        max-width: none !important;
+        width: 153mm !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+
+      #print-only-container {
+        display: block !important;
+        width: 153mm !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+
+      .tj121-sheet-wrapper {
+        display: block !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        page-break-after: always;
+        break-after: page;
+      }
+
+      .tj121-sheet-wrapper:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+
+      .tj121-sheet {
+        width: 153mm !important;
+        height: 200mm !important;
+        margin: 0 !important;
+        box-shadow: none !important;
+        border: none !important;
+      }
+
+      .tj121-sticker.guide-border-on {
+        border: 0.3mm solid #000000 !important;
+      }
+
+      .tj121-sticker.guide-border-off {
+        border: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- TOAST / NOTIFIKASI MENGAMBANG (Pengganti alert) -->
+  <div id="toast-container" class="no-print fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none"></div>
+
+  <!-- HEADER UTAMA -->
+  <header class="no-print bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-30 shadow-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      <!-- Identitas Aplikasi -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 shrink-0">
+          <!-- Ikon Barcode SVG -->
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 5v14M7 5v14M10 5v14M14 5v14M17 5v14M21 5v14" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">RSP Allocated Part & Barcode Label Generator</h1>
+            <span class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">REV 1.1.1 WEB</span>
+          </div>
+          <p class="text-xs text-slate-400">Otomatisasi Data List, VLOOKUP Pricelist & Cetak Label Barcode Code 39</p>
+        </div>
+      </div>
+
+      <!-- Status Data & Tombol Unggah Cepat -->
+      <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+        <!-- Indikator Statistik Ringkas -->
+        <div class="flex items-center gap-2 bg-slate-800/90 border border-slate-700 rounded-xl px-3 py-1.5 text-xs">
+          <div class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-sky-400"></span>
+            <span class="text-slate-400">Data List:</span>
+            <strong id="stat-datalist" class="font-mono text-white">2</strong>
+          </div>
+          <span class="text-slate-600">|</span>
+          <div class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+            <span class="text-slate-400">Pricelist:</span>
+            <strong id="stat-pricelist" class="font-mono text-white">2</strong>
+          </div>
+          <span class="text-slate-600">|</span>
+          <div class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+            <span class="text-slate-400">Antrean KBO:</span>
+            <strong id="stat-queue" class="font-mono text-emerald-300">2</strong>
+          </div>
+        </div>
+
+        <!-- Tombol Upload Workbook Utama -->
+        <label class="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+          </svg>
+          <span>Unggah Excel (.xlsx)</span>
+          <input id="input-excel-main" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+        </label>
+
+        <!-- Tombol Cetak Cepat -->
+        <button onclick="triggerPrintLabels()" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+          </svg>
+          <span>Cetak Label</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Banner Status File yang Dimuat -->
+    <div id="file-status-bar" class="bg-slate-800/70 border-t border-slate-800 px-4 sm:px-6 py-1.5 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2 max-w-7xl mx-auto">
+      <div class="flex items-center gap-2">
+        <span class="text-slate-400">Sumber Data Aktif:</span>
+        <span id="loaded-filename" class="font-medium text-sky-300">Data Contoh Bawaan (TEMPLATE ALLOCATED_REV 1.1.1 RSP)</span>
+      </div>
+      <div class="flex items-center gap-3">
+        <label class="cursor-pointer text-amber-300 hover:text-amber-200 underline font-medium">
+          + Perbarui File Pricelist Terpisah
+          <input id="input-excel-pricelist" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+        </label>
+        <button onclick="resetToSampleData()" class="text-slate-400 hover:text-white transition">Reset Data Contoh</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- NAVIGASI TAB UTAMA -->
+  <nav class="no-print bg-white border-b border-slate-200 shadow-xs">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 flex items-center justify-between overflow-x-auto">
+      <div class="flex space-x-1 sm:space-x-2 py-2">
+        <button id="tab-btn-labels" onclick="switchTab('labels')" class="tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition bg-slate-900 text-white">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+          </svg>
+          <span>1. Label Barcode (Sheet2 - Siap Cetak)</span>
+          <span id="badge-tab-labels" class="px-1.5 py-0.5 text-[11px] rounded-md bg-emerald-500 text-white font-mono">2</span>
+        </button>
+
+        <button id="tab-btn-mapping" onclick="switchTab('mapping')" class="tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition text-slate-600 hover:bg-slate-100">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          <span>2. Mapping & Antrean KBO (Sheet1)</span>
+        </button>
+
+        <button id="tab-btn-lookup" onclick="switchTab('lookup')" class="tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition text-slate-600 hover:bg-slate-100">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+          </svg>
+          <span>3. Data List & Pricelist Lookup</span>
+        </button>
+      </div>
+
+      <!-- Tombol Ekspor Excel -->
+      <div class="py-2 shrink-0">
+        <button onclick="exportToExcel()" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition">
+          <svg class="w-4 h-4 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          <span>Ekspor Hasil (.xlsx)</span>
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- KONTEN UTAMA APLIKASI -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5">
+
+    <!-- ===================================================================== -->
+    <!-- TAB 1: LABEL BARCODE (SHEET2 - TOM & JERRY NO. 121 SIAP CETAK)        -->
+    <!-- ===================================================================== -->
+    <section id="tab-content-labels" class="space-y-4">
+      <!-- Panel Kontrol Cetak & Spesifikasi Tom & Jerry No. 121 -->
+      <div class="no-print bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+        <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+          <!-- Kiri: Pengaturan Fisik Tom & Jerry No. 121 -->
+          <div class="flex flex-wrap items-center gap-3 sm:gap-4">
+            <!-- Badge Spesifikasi Kertas -->
+            <div class="bg-slate-900 text-white rounded-xl px-3 py-2 flex items-center gap-2.5">
+              <div class="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 font-mono font-bold text-xs shrink-0">
+                121
+              </div>
+              <div>
+                <div class="text-xs font-bold tracking-tight">Tom & Jerry No. 121</div>
+                <div class="text-[11px] font-mono text-slate-300">153×200mm • 2×5 (10/lbr) • 75×38mm</div>
+              </div>
+            </div>
+
+            <!-- Offset / Skip Stiker Kosong (0-9) -->
+            <div>
+              <label for="sticker-offset-select" class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                Mulai Dari Stiker Ke- (Skip)
+              </label>
+              <select id="sticker-offset-select" onchange="updateStickerOffset(this.value)" class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <option value="0" selected>Stiker #1 (Skip 0 - Lembar Baru)</option>
+                <option value="1">Stiker #2 (Skip 1 stiker terpakai)</option>
+                <option value="2">Stiker #3 (Skip 2 stiker terpakai)</option>
+                <option value="3">Stiker #4 (Skip 3 stiker terpakai)</option>
+                <option value="4">Stiker #5 (Skip 4 stiker terpakai)</option>
+                <option value="5">Stiker #6 (Skip 5 stiker terpakai)</option>
+                <option value="6">Stiker #7 (Skip 6 stiker terpakai)</option>
+                <option value="7">Stiker #8 (Skip 7 stiker terpakai)</option>
+                <option value="8">Stiker #9 (Skip 8 stiker terpakai)</option>
+                <option value="9">Stiker #10 (Skip 9 stiker terpakai)</option>
+              </select>
+            </div>
+
+            <!-- Toggle Garis Batas / Guide Border (On/Off) -->
+            <div>
+              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                Garis Batas Stiker (Print)
+              </label>
+              <div class="inline-flex rounded-xl border border-slate-300 bg-slate-100 p-0.5">
+                <button id="btn-border-off" onclick="setGuideBorder(false)" class="px-2.5 py-1 rounded-lg text-xs font-semibold transition bg-slate-900 text-white">
+                  Border Off (Stiker Asli)
+                </button>
+                <button id="btn-border-on" onclick="setGuideBorder(true)" class="px-2.5 py-1 rounded-lg text-xs font-semibold transition text-slate-600 hover:text-slate-900">
+                  Border On (Tes HVS)
+                </button>
+              </div>
+            </div>
+
+            <!-- Pengatur Tinggi Batang Barcode (12px - 17px optimal untuk 38mm) -->
+            <div>
+              <label class="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                Tinggi Barcode: <span id="barcode-height-val" class="font-mono text-slate-800">14px</span>
+              </label>
+              <input id="barcode-height-slider" type="range" min="11" max="17" value="14" oninput="updateBarcodeHeight(this.value)" class="w-28 sm:w-32 accent-blue-600 cursor-pointer" />
+            </div>
+          </div>
+
+          <!-- Kanan: Tombol Seleksi & Tambah KBO -->
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="toggleSelectAllPrint(true)" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">
+              Pilih Semua (<span id="selected-print-count">2</span>/<span id="total-print-count">2</span>)
+            </button>
+            <button onclick="toggleSelectAllPrint(false)" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">
+              Batal Pilih
+            </button>
+            <button onclick="openBulkKboModal()" class="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-xs transition">
+              + Tambah / Paste KBO
+            </button>
+          </div>
+        </div>
+
+        <!-- Baris Bawah Panel: Opsi Harga & Panduan Singkat Dialog Print Browser -->
+        <div class="pt-2.5 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2">
+            <input id="toggle-all-price" type="checkbox" onchange="recomputeAndRenderAll()" class="w-4 h-4 rounded text-blue-600 focus:ring-blue-500" />
+            <label for="toggle-all-price" class="font-medium text-slate-700 cursor-pointer">
+              Tampilkan Harga untuk semua tipe (default: hanya <code class="px-1 py-0.5 bg-slate-100 rounded text-[11px]">WEB_APPLY</code>)
+            </label>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 bg-amber-50 border border-amber-200 text-amber-950 px-3 py-1.5 rounded-xl">
+            <span class="font-bold">Panduan Print:</span>
+            <span>Paper Size: <strong class="font-mono">Custom 153 × 200 mm</strong></span>
+            <span>•</span>
+            <span>Scale: <strong class="font-mono">100% (Actual Size)</strong></span>
+            <span>•</span>
+            <span>Margins: <strong class="font-mono">None (0)</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Area Lembar Kertas Tom & Jerry No. 121 (153mm x 200mm per lembar, 10 stiker/lembar) -->
+      <div id="print-only-container" class="overflow-x-auto pb-4">
+        <div id="labels-sheets-container" class="flex flex-col items-center">
+          <!-- Lembar stiker Tom & Jerry No. 121 akan dirender secara dinamis di sini -->
+        </div>
+      </div>
+
+      <!-- State Kosong Jika Tidak Ada Label -->
+      <div id="labels-empty-state" class="no-print hidden bg-white border border-dashed border-slate-300 rounded-2xl p-10 text-center">
+        <p class="text-sm font-semibold text-slate-700">Belum ada antrean KBO untuk dicetak.</p>
+        <p class="text-xs text-slate-500 mt-1">Unggah file Excel template atau klik tombol "+ Tambah / Paste KBO" untuk memulai.</p>
+        <button onclick="openBulkKboModal()" class="mt-4 px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500">
+          + Tambah / Paste KBO Sekarang
+        </button>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 2: MAPPING & ANTREAN KBO (SHEET1)                                 -->
+    <!-- ===================================================================== -->
+    <section id="tab-content-mapping" class="hidden no-print space-y-4">
+      <!-- Toolbar Kontrol Sheet1 -->
+      <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <button onclick="openBulkKboModal()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">
+            <span>+ Paste KBO / Tambah Baris</span>
+          </button>
+
+          <button onclick="importFromDataList('ALLOCATED')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition">
+            <span>Muat Status ALLOCATED dari Data List</span>
+          </button>
+
+          <button onclick="importFromDataList('ALL')" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">
+            <span>Muat Semua Data List</span>
+          </button>
+
+          <button onclick="clearKboQueue()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-semibold transition">
+            <span>Kosongkan Antrean</span>
+          </button>
+        </div>
+
+        <!-- Pencarian & Filter Tabel Mapping -->
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="mapping-search-input" type="text" oninput="renderMappingTable()" placeholder="Cari KBO, RMA, Part No, Engineer..." class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs w-52 sm:w-60 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          <select id="mapping-type-filter" onchange="renderMappingTable()" class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
+            <option value="ALL">Semua Request Type</option>
+            <option value="WEB_REPLACE">WEB_REPLACE</option>
+            <option value="WEB_APPLY">WEB_APPLY</option>
+          </select>
+          <select id="mapping-sort-select" onchange="applyMappingSort(this.value)" class="rounded-xl border border-blue-200 bg-blue-50/70 px-3 py-1.5 text-xs font-semibold text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <option value="ALLOCATED_ASC" selected>Urutkan: Allocated Terawal → Terakhir</option>
+            <option value="ALLOCATED_DESC">Urutkan: Allocated Terbaru → Terlama</option>
+            <option value="INPUT_ORDER">Urutkan: Urutan Input / Excel Asli</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Tabel 16 Kolom Persis Seperti Sheet1 + Allocated Date -->
+      <div class="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-900 text-slate-200 font-semibold border-b border-slate-700 whitespace-nowrap">
+                <th class="p-2.5 text-center">Cetak</th>
+                <th class="p-2.5">#</th>
+                <th class="p-2.5">A: KBO LENGKAP</th>
+                <th class="p-2.5 text-amber-300">ALLOCATED DATE & JAM</th>
+                <th class="p-2.5">B: Prefix</th>
+                <th class="p-2.5">C/E: ORDER ID</th>
+                <th class="p-2.5">F: Order ID Barcode</th>
+                <th class="p-2.5">G: HQ RMA NO</th>
+                <th class="p-2.5">H: NEW PART NO.</th>
+                <th class="p-2.5">I: NEW PART DESC.</th>
+                <th class="p-2.5">J: ENGINEER</th>
+                <th class="p-2.5 text-center">K: KeyPart?</th>
+                <th class="p-2.5">L: RMA BARCODE</th>
+                <th class="p-2.5">M: PN Barcode</th>
+                <th class="p-2.5">N: REQUEST_TYPE</th>
+                <th class="p-2.5 text-right">O: Price</th>
+                <th class="p-2.5 text-center">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="mapping-table-body" class="divide-y divide-slate-200">
+              <!-- Baris tabel dirender secara dinamis -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- TAB 3: DATA LIST & PRICELIST LOOKUP                                   -->
+    <!-- ===================================================================== -->
+    <section id="tab-content-lookup" class="hidden no-print space-y-6">
+      
+      <!-- Bagian A: Pencarian Cepat Pricelist -->
+      <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+              Pencarian Cepat Master Pricelist (<span id="pricelist-total-badge" class="font-mono">2</span> item)
+            </h2>
+            <p class="text-xs text-slate-500">Ketik Part Number atau Deskripsi untuk mengecek harga satuan IDR secara instan.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <input id="pricelist-search-input" type="text" oninput="renderPricelistTable()" placeholder="Cari Part Number (mis. 0B200-...) atau Deskripsi..." class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs w-full sm:w-80 focus:outline-none focus:ring-2 focus:ring-amber-500" />
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-xl max-h-64">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="bg-slate-100 text-slate-700 font-semibold sticky top-0">
+              <tr>
+                <th class="p-2.5 border-b border-slate-200">PART NUMBER</th>
+                <th class="p-2.5 border-b border-slate-200">PART DESCRIPTION</th>
+                <th class="p-2.5 border-b border-slate-200 text-right">PRICE (IDR)</th>
+              </tr>
+            </thead>
+            <tbody id="pricelist-table-body" class="divide-y divide-slate-100">
+              <!-- Hasil pencarian pricelist -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Bagian B: Eksplorasi Data List -->
+      <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-sky-500"></span>
+              Master Data List (<span id="datalist-total-badge" class="font-mono">2</span> baris)
+            </h2>
+            <p class="text-xs text-slate-500">Klik tombol "+ Tambah ke Label" pada baris mana pun untuk memasukkannya ke antrean cetak.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <input id="datalist-search-input" type="text" oninput="renderDataListTable(1)" placeholder="Cari KBO, RMA, Serial Number, Model, Customer..." class="rounded-xl border border-slate-300 px-3 py-1.5 text-xs w-64 sm:w-72 focus:outline-none focus:ring-2 focus:ring-sky-500" />
+            <select id="datalist-status-filter" onchange="renderDataListTable(1)" class="rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
+              <option value="ALL">Semua STATUS2</option>
+              <option value="ALLOCATED">ALLOCATED</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead class="bg-slate-900 text-slate-200 font-semibold whitespace-nowrap">
+              <tr>
+                <th class="p-2.5">Aksi</th>
+                <th class="p-2.5">KBO_NO (R)</th>
+                <th class="p-2.5 text-amber-300">ALLOCATED_DATE (AF)</th>
+                <th class="p-2.5">RMA_NO (CE)</th>
+                <th class="p-2.5">STATUS2 (T)</th>
+                <th class="p-2.5">REQUEST_TYPE (S)</th>
+                <th class="p-2.5">NEW_PART_NO (AA)</th>
+                <th class="p-2.5">NEW_PART_DESC (AB)</th>
+                <th class="p-2.5 text-center">KP (AD)</th>
+                <th class="p-2.5">APPLICANT (BT)</th>
+                <th class="p-2.5">MODEL (BC)</th>
+                <th class="p-2.5">ITEM_SN (A)</th>
+                <th class="p-2.5">CUSTOMER (C)</th>
+              </tr>
+            </thead>
+            <tbody id="datalist-table-body" class="divide-y divide-slate-200">
+              <!-- Baris Data List -->
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Paginasi Data List -->
+        <div class="flex items-center justify-between text-xs text-slate-600 pt-1">
+          <span id="datalist-pagination-info">Menampilkan 1 - 2 dari 2 baris</span>
+          <div class="flex items-center gap-1.5">
+            <button id="datalist-prev-btn" onclick="changeDataListPage(-1)" class="px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40">Sebelumnya</button>
+            <button id="datalist-next-btn" onclick="changeDataListPage(1)" class="px-3 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40">Berikutnya</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- MODAL TAMBAH / BULK PASTE KBO -->
+  <div id="bulk-kbo-modal" class="no-print hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden">
+      <div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-bold">Tambah / Paste Daftar KBO LENGKAP</h3>
+          <p class="text-xs text-slate-400">Otomatis mencocokkan dengan Data List & Pricelist</p>
+        </div>
+        <button onclick="closeBulkKboModal()" class="text-slate-400 hover:text-white p-1">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1.5">
+            Tempel (Paste) satu atau beberapa nomor KBO (pisahkan dengan baris baru, spasi, atau koma):
+          </label>
+          <textarea id="bulk-kbo-textarea" rows="6" placeholder="Contoh:&#10;RCID_SBY-3322-WC1508168&#10;RCID_SBY-3322-WC1509912" class="w-full rounded-xl border border-slate-300 p-3 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <input id="bulk-kbo-replace-mode" type="checkbox" class="w-4 h-4 rounded text-blue-600" />
+          <label for="bulk-kbo-replace-mode" class="text-xs text-slate-600">Ganti seluruh antrean KBO saat ini (hapus antrean lama)</label>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+          <button onclick="closeBulkKboModal()" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
+          <button onclick="processBulkKboInput()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm">Proses & Buat Barcode</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- LOGIKA JAVASCRIPT UTAMA (PARSING EXCEL, RUMUS VLOOKUP, BARCODE ENGINE)  -->
+  <!-- ======================================================================= -->
+  <script>
+    /**
+     * State global aplikasi untuk menyimpan Data List, Master Pricelist,
+     * dan Antrean KBO (Sheet1) yang akan dirender menjadi Label Barcode (Sheet2).
+     */
+    const appState = {
+      dataList: [],            // Array objek hasil parsing sheet 'Data List'
+      dataListByKbo: new Map(),// Indeks cepat KBO_NO -> record Data List
+      pricelistMap: new Map(), // Indeks cepat PART NUMBER -> { desc, price }
+      pricelistArray: [],      // Array pricelist untuk pencarian UI
+      kboQueue: [],            // Array item aktif di Sheet1 & Sheet2
+      barcodeHeight: 14,       // Tinggi batang barcode (px) optimal untuk stiker 38mm
+      stickerOffset: 0,        // Jumlah slot stiker kosong di awal lembar #1 (0 - 9)
+      showGuideBorder: false,  // Tampilkan/sembunyikan garis potong saat cetak
+      sortMode: 'ALLOCATED_ASC', // Default urutan: jam allocated terawal -> terakhir
+      dataListPage: 1,         // Halaman paginasi Data List
+      dataListPageSize: 25,    // Jumlah baris per halaman Data List
+    };
+
+    /**
+     * Mengonversi nilai serial tanggal Excel (mis. 46371.5296) atau string tanggal
+     * menjadi timestamp milidetik & tampilan format "DD/MM/YYYY HH:mm:ss".
+     */
+    function parseExcelDateTime(rawVal) {
+      if (rawVal === null || rawVal === undefined || rawVal === '') {
+        return { timestamp: Number.MAX_SAFE_INTEGER, formatted: '-' };
+      }
+
+      let dateObj = null;
+
+      if (typeof rawVal === 'number' && !isNaN(rawVal)) {
+        // Konversi Excel serial date (epoch 1899-12-30) ke UTC lalu format WIB/lokal
+        const utcMs = Math.round((rawVal - 25569) * 86400 * 1000);
+        const d = new Date(utcMs);
+        // Ambil komponen UTC karena Excel menyimpan waktu lokal tanpa offset zona waktu
+        const dd = String(d.getUTCDate()).padStart(2, '0');
+        const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+        const yyyy = d.getUTCFullYear();
+        const hh = String(d.getUTCHours()).padStart(2, '0');
+        const min = String(d.getUTCMinutes()).padStart(2, '0');
+        const ss = String(d.getUTCSeconds()).padStart(2, '0');
+        return {
+          timestamp: utcMs,
+          formatted: `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss}`,
+        };
+      }
+
+      const str = String(rawVal).trim();
+      const numVal = Number(str);
+      if (!isNaN(numVal) && str !== '') {
+        return parseExcelDateTime(numVal);
+      }
+
+      dateObj = new Date(str);
+      if (!isNaN(dateObj.getTime())) {
+        const dd = String(dateObj.getDate()).padStart(2, '0');
+        const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const yyyy = dateObj.getFullYear();
+        const hh = String(dateObj.getHours()).padStart(2, '0');
+        const min = String(dateObj.getMinutes()).padStart(2, '0');
+        const ss = String(dateObj.getSeconds()).padStart(2, '0');
+        return {
+          timestamp: dateObj.getTime(),
+          formatted: `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss}`,
+        };
+      }
+
+      return { timestamp: Number.MAX_SAFE_INTEGER, formatted: str };
+    }
+
+    /**
+     * Menampilkan notifikasi toast di pojok kanan bawah (pengganti alert).
+     */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const styles = {
+        success: 'bg-emerald-900 border-emerald-700 text-emerald-50',
+        warning: 'bg-amber-900 border-amber-700 text-amber-50',
+        error: 'bg-rose-900 border-rose-700 text-rose-50',
+        info: 'bg-slate-900 border-slate-700 text-slate-50',
+      };
+
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto border rounded-xl px-4 py-3 text-xs font-medium shadow-lg transition-all duration-300 ${styles[type] || styles.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(8px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 3500);
+    }
+
+    /**
+     * Memformat angka ke dalam mata uang Rupiah (IDR).
+     */
+    function formatIDR(value) {
+      if (value === null || value === undefined || value === '' || isNaN(Number(value))) return '';
+      return 'Rp ' + Number(value).toLocaleString('id-ID');
+    }
+
+    /**
+     * Membersihkan karakter agar valid untuk standar Barcode Code 39 (0-9, A-Z, -, ., $, /, +, %, spasi).
+     */
+    function sanitizeCode39(raw) {
+      if (!raw) return '';
+      return String(raw)
+        .toUpperCase()
+        .replace(/[^0-9A-Z\-\.\$\/\+\% ]/g, '')
+        .trim();
+    }
+
+    /**
+     * Membangun satu objek record Sheet1 dari nomor KBO LENGKAP dengan mereplikasi
+     * seluruh rumus Excel (LEFT, RIGHT, INDEX/MATCH ke Data List & Pricelist).
+     */
+    function buildQueueRecord(rawKbo) {
+      const kboFull = String(rawKbo || '').trim().toUpperCase();
+      const prefix = kboFull.slice(0, 9);
+      const orderId = kboFull.length > 9 ? kboFull.slice(9) : kboFull;
+      const dlRow = appState.dataListByKbo.get(kboFull);
+
+      const hqRmaNo = dlRow ? String(dlRow.RMA_NO || '').trim() : '';
+      const newPartNo = dlRow ? String(dlRow.NEW_PART_NO || '').trim() : '';
+      const newPartDesc = dlRow ? String(dlRow.NEW_PART_DESC || '').trim() : '';
+      const engineer = dlRow ? String(dlRow.APPLICANT || '').trim() : '';
+      const keyPart = dlRow ? String(dlRow.IS_KEY_PART || 'N').trim() : 'N';
+      const requestType = dlRow ? String(dlRow.REQUEST_TYPE || '').trim() : '';
+      const allocatedTimestamp = dlRow ? dlRow.ALLOCATED_TS : Number.MAX_SAFE_INTEGER;
+      const allocatedDateFormatted = dlRow ? dlRow.ALLOCATED_DATE_FMT : '-';
+
+      const plEntry = newPartNo ? appState.pricelistMap.get(newPartNo.toUpperCase()) : null;
+      const showAllPrice = document.getElementById('toggle-all-price')?.checked || false;
+      const shouldShowPrice = requestType === 'WEB_APPLY' || showAllPrice;
+
+      const rawPrice = (plEntry && shouldShowPrice) ? plEntry.price : null;
+      const formattedPrice = rawPrice !== null ? formatIDR(rawPrice) : '';
+
+      return {
+        id: 'kbo_' + Math.random().toString(36).slice(2, 10),
+        selectedForPrint: true,
+        foundInDataList: Boolean(dlRow),
+        kboFull,
+        prefix,
+        orderId,
+        orderIdBarcodeText: orderId ? `*${orderId}*` : '',
+        hqRmaNo,
+        newPartNo,
+        newPartDesc,
+        engineer,
+        keyPart,
+        rmaBarcodeText: hqRmaNo ? `*${hqRmaNo}*` : '',
+        pnBarcodeText: newPartNo ? `*${newPartNo}*` : '',
+        requestType,
+        allocatedTimestamp,
+        allocatedDateFormatted,
+        rawPrice,
+        formattedPrice,
+      };
+    }
+
+    /**
+     * Mengurutkan array antrean KBO berdasarkan mode pengurutan yang dipilih.
+     */
+    function sortKboQueueList(list) {
+      if (appState.sortMode === 'ALLOCATED_ASC') {
+        return [...list].sort((a, b) => a.allocatedTimestamp - b.allocatedTimestamp);
+      }
+      if (appState.sortMode === 'ALLOCATED_DESC') {
+        return [...list].sort((a, b) => {
+          const tsA = a.allocatedTimestamp === Number.MAX_SAFE_INTEGER ? -1 : a.allocatedTimestamp;
+          const tsB = b.allocatedTimestamp === Number.MAX_SAFE_INTEGER ? -1 : b.allocatedTimestamp;
+          return tsB - tsA;
+        });
+      }
+      return list;
+    }
+
+    /**
+     * Mengubah mode pengurutan antrean KBO & memperbarui label cetak secara langsung.
+     */
+    function applyMappingSort(mode) {
+      appState.sortMode = mode;
+      recomputeAndRenderAll();
+    }
+
+    /**
+     * Menghitung ulang seluruh formula antrean KBO dan memperbarui semua tampilan & indikator statistik.
+     */
+    function recomputeAndRenderAll() {
+      const rebuiltList = appState.kboQueue.map(existing => {
+        const rebuilt = buildQueueRecord(existing.kboFull);
+        rebuilt.id = existing.id;
+        rebuilt.selectedForPrint = existing.selectedForPrint;
+        return rebuilt;
+      });
+
+      appState.kboQueue = sortKboQueueList(rebuiltList);
+
+      document.getElementById('stat-datalist').textContent = appState.dataList.length.toLocaleString('id-ID');
+      document.getElementById('stat-pricelist').textContent = appState.pricelistArray.length.toLocaleString('id-ID');
+      document.getElementById('stat-queue').textContent = appState.kboQueue.length.toLocaleString('id-ID');
+      document.getElementById('badge-tab-labels').textContent = appState.kboQueue.length;
+      document.getElementById('pricelist-total-badge').textContent = appState.pricelistArray.length.toLocaleString('id-ID');
+      document.getElementById('datalist-total-badge').textContent = appState.dataList.length.toLocaleString('id-ID');
+
+      renderBarcodeLabels();
+      renderMappingTable();
+      renderPricelistTable();
+      renderDataListTable(appState.dataListPage);
+    }
+
+    /**
+     * Membangun indeks pencarian cepat untuk Data List & Pricelist.
+     */
+    function rebuildLookupIndexes() {
+      appState.dataListByKbo.clear();
+      for (const row of appState.dataList) {
+        if (row.KBO_NO) {
+          appState.dataListByKbo.set(String(row.KBO_NO).trim().toUpperCase(), row);
+        }
+      }
+
+      appState.pricelistMap.clear();
+      for (const item of appState.pricelistArray) {
+        if (item.partNumber) {
+          appState.pricelistMap.set(String(item.partNumber).trim().toUpperCase(), item);
+        }
+      }
+    }
+
+    /**
+     * Mengisi ulang aplikasi dengan data contoh bawaan dari template TEMPLATE ALLOCATED_REV 1.1.1 RSP.xlsx.
+     */
+    function resetToSampleData() {
+      const dt1 = parseExcelDateTime(46371.52960648148);
+      const dt2 = parseExcelDateTime(46371.58472222222);
+
+      appState.dataList = [
+        {
+          ITEM_SN: 'T5N0CV15F652216',
+          CUSTOMER_NAME: 'SURYA PHONE',
+          KBO_NO: 'RCID_SBY-3322-WC1508168',
+          REQUEST_TYPE: 'WEB_REPLACE',
+          STATUS2: 'ALLOCATED',
+          ALLOCATED_DATE: 46371.52960648148,
+          ALLOCATED_TS: dt1.timestamp,
+          ALLOCATED_DATE_FMT: dt1.formatted,
+          NEW_PART_NO: '0B200-04330100',
+          NEW_PART_DESC: 'E1404-00 BATT/ATL POLY-N/C31N2204-1',
+          IS_KEY_PART: 'Y',
+          MODEL: 'E1404FA',
+          APPLICANT: 'OS_SBY9',
+          RMA_NO: 'IDA4WC0180',
+        },
+        {
+          ITEM_SN: 'R8N0CX04192833A',
+          CUSTOMER_NAME: 'ANDI PRATAMA',
+          KBO_NO: 'RCID_SBY-3322-WC1509912',
+          REQUEST_TYPE: 'WEB_APPLY',
+          STATUS2: 'ALLOCATED',
+          ALLOCATED_DATE: 46371.58472222222,
+          ALLOCATED_TS: dt2.timestamp,
+          ALLOCATED_DATE_FMT: dt2.formatted,
+          NEW_PART_NO: '90NB04L3-R31US0',
+          NEW_PART_DESC: 'G550JK-1C K/B_(US)_MODULE/AS (W/LIGHT)',
+          IS_KEY_PART: 'N',
+          MODEL: 'G550JK',
+          APPLICANT: 'OS_SBY4',
+          RMA_NO: 'IDA4WC0215',
+        },
+      ];
+
+      appState.pricelistArray = [
+        { partNumber: '0B200-04330100', description: 'E1404-00 BATT/ATL POLY-N/C31N2204-1', price: 1150000 },
+        { partNumber: '90NB04L3-R31US0', description: 'G550JK-1C K/B_(US)_MODULE/AS (W/LIGHT)', price: 1700000 },
+        { partNumber: '0B200-00720300', description: 'T100 BATT/ATL POLY/C12N1320', price: 1010000 },
+        { partNumber: '90NB07Z1-R31US0', description: 'GL552JX-1A K/B_(US)_MODULE/AS', price: 1170000 },
+      ];
+
+      rebuildLookupIndexes();
+      appState.kboQueue = appState.dataList.map(r => buildQueueRecord(r.KBO_NO));
+      document.getElementById('loaded-filename').textContent = 'Data Contoh Bawaan (TEMPLATE ALLOCATED_REV 1.1.1 RSP)';
+      recomputeAndRenderAll();
+    }
+
+    /**
+     * Mem-parsing sheet Pricelist dari array of arrays.
+     */
+    function parsePricelistRows(rows) {
+      const parsed = [];
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i];
+        if (!r || !r[0]) continue;
+        const pn = String(r[0]).trim();
+        const desc = r[1] ? String(r[1]).trim() : '';
+        const rawPrice = typeof r[2] === 'number'
+          ? r[2]
+          : Number(String(r[2] || '').replace(/[^0-9.-]/g, ''));
+        parsed.push({
+          partNumber: pn,
+          description: desc,
+          price: isNaN(rawPrice) ? 0 : rawPrice,
+        });
+      }
+      return parsed;
+    }
+
+    /**
+     * Membaca file Excel utama (.xlsx / .xls / .csv) berisi Data List, Sheet1, dan/atau Pricelist.
+     */
+    async function handleMainExcelUpload(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+
+      try {
+        const buffer = await file.arrayBuffer();
+        const wb = XLSX.read(buffer, { type: 'array' });
+        const sheetNames = wb.SheetNames;
+
+        // 1. Cari sheet Data List
+        const dlSheetName = sheetNames.find(n => n.toLowerCase().includes('data list')) || sheetNames[0];
+        if (dlSheetName) {
+          const dlJson = XLSX.utils.sheet_to_json(wb.Sheets[dlSheetName], { defval: '' });
+          if (dlJson.length > 0 && ('KBO_NO' in dlJson[0] || 'RMA_NO' in dlJson[0])) {
+            appState.dataList = dlJson.map(row => {
+              const parsedAlloc = parseExcelDateTime(row.ALLOCATED_DATE);
+              return {
+                ITEM_SN: String(row.ITEM_SN || '').trim(),
+                CUSTOMER_NAME: String(row.CUSTOMER_NAME || '').trim(),
+                KBO_NO: String(row.KBO_NO || '').trim().toUpperCase(),
+                REQUEST_TYPE: String(row.REQUEST_TYPE || '').trim(),
+                STATUS2: String(row.STATUS2 || '').trim(),
+                ALLOCATED_DATE: row.ALLOCATED_DATE,
+                ALLOCATED_TS: parsedAlloc.timestamp,
+                ALLOCATED_DATE_FMT: parsedAlloc.formatted,
+                NEW_PART_NO: String(row.NEW_PART_NO || '').trim(),
+                NEW_PART_DESC: String(row.NEW_PART_DESC || '').trim(),
+                IS_KEY_PART: String(row.IS_KEY_PART || 'N').trim(),
+                MODEL: String(row.MODEL || '').trim(),
+                APPLICANT: String(row.APPLICANT || '').trim(),
+                RMA_NO: String(row.RMA_NO || '').trim(),
+              };
+            }).filter(r => r.KBO_NO);
+          }
+        }
+
+        // 2. Cari sheet Pricelist jika tersedia dalam workbook yang sama
+        const plSheetName = sheetNames.find(n => n.toLowerCase().includes('pricelist') || n.toLowerCase().includes('price'));
+        if (plSheetName) {
+          const plRows = XLSX.utils.sheet_to_json(wb.Sheets[plSheetName], { header: 1 });
+          const parsedPl = parsePricelistRows(plRows);
+          if (parsedPl.length > 0) {
+            appState.pricelistArray = parsedPl;
+          }
+        }
+
+        rebuildLookupIndexes();
+
+        // 3. Cari daftar KBO di Sheet1, atau fallback ke baris ALLOCATED pada Data List
+        const s1SheetName = sheetNames.find(n => n.toLowerCase() === 'sheet1');
+        let extractedKbos = [];
+        if (s1SheetName) {
+          const s1Rows = XLSX.utils.sheet_to_json(wb.Sheets[s1SheetName], { header: 1 });
+          for (let i = 1; i < s1Rows.length; i++) {
+            const val = s1Rows[i]?.[0];
+            if (val && String(val).trim()) {
+              extractedKbos.push(String(val).trim().toUpperCase());
+            }
+          }
+        }
+
+        if (extractedKbos.length > 0) {
+          appState.kboQueue = extractedKbos.map(k => buildQueueRecord(k));
+        } else {
+          const allocated = appState.dataList.filter(r => r.STATUS2 === 'ALLOCATED');
+          const sourceRows = allocated.length > 0 ? allocated : appState.dataList;
+          appState.kboQueue = sourceRows.map(r => buildQueueRecord(r.KBO_NO));
+        }
+
+        document.getElementById('loaded-filename').textContent = file.name;
+        recomputeAndRenderAll();
+        showToast(`Berhasil memuat ${file.name} (${appState.kboQueue.length} label siap cetak).`, 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal membaca file Excel. Pastikan format file valid.', 'error');
+      } finally {
+        event.target.value = '';
+      }
+    }
+
+    /**
+     * Membaca file Master Pricelist terpisah (.xlsx / .xls / .csv).
+     */
+    async function handleSeparatePricelistUpload(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+
+      try {
+        const buffer = await file.arrayBuffer();
+        const wb = XLSX.read(buffer, { type: 'array' });
+        const targetSheet = wb.SheetNames.find(n => n.toLowerCase().includes('price')) || wb.SheetNames[0];
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[targetSheet], { header: 1 });
+        const parsed = parsePricelistRows(rows);
+
+        if (parsed.length === 0) {
+          showToast('Tidak ditemukan data Part Number & Harga pada file tersebut.', 'warning');
+          return;
+        }
+
+        appState.pricelistArray = parsed;
+        rebuildLookupIndexes();
+        recomputeAndRenderAll();
+        showToast(`Master Pricelist diperbarui (${parsed.length.toLocaleString('id-ID')} item).`, 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('Gagal membaca file Pricelist.', 'error');
+      } finally {
+        event.target.value = '';
+      }
+    }
+
+    /**
+     * Merender lembar kertas stiker Tom & Jerry No. 121 (153mm x 200mm),
+     * membagi otomatis setiap 10 stiker (2 kolom x 5 baris) per lembar halaman,
+     * serta menggambar batang barcode Code 39 asli dengan tinggi presisi (11-17px).
+     */
+    function renderBarcodeLabels() {
+      const sheetsContainer = document.getElementById('labels-sheets-container');
+      const emptyState = document.getElementById('labels-empty-state');
+
+      // Item yang aktif dicentang untuk dicetak akan masuk ke tata letak lembar stiker
+      const printableItems = appState.kboQueue.filter(item => item.selectedForPrint);
+
+      if (appState.kboQueue.length === 0) {
+        sheetsContainer.innerHTML = '';
+        emptyState.classList.remove('hidden');
+        updatePrintSelectionCounters();
+        return;
+      }
+
+      emptyState.classList.add('hidden');
+
+      // Bangun array slot: diawali slot kosong sesuai offset (0-9), diikuti data stiker aktif
+      const slots = [];
+      for (let s = 0; s < appState.stickerOffset; s++) {
+        slots.push({ type: 'empty', slotIndex: s + 1 });
+      }
+      printableItems.forEach((item, idx) => {
+        slots.push({ type: 'label', item, printOrder: idx + 1 });
+      });
+
+      // Jika semua item di-uncheck, tetap tampilkan 1 lembar kosong agar pratinjau tidak hilang
+      if (slots.length === 0) {
+        slots.push({ type: 'empty', slotIndex: 1 });
+      }
+
+      // Bagi slot menjadi lembar-lembar berisi tepat 10 kotak (2 kolom x 5 baris)
+      const STICKERS_PER_SHEET = 10;
+      const totalSheets = Math.ceil(slots.length / STICKERS_PER_SHEET);
+      const borderClass = appState.showGuideBorder ? 'guide-border-on' : 'guide-border-off';
+
+      let sheetsHtml = '';
+
+      for (let sheetIdx = 0; sheetIdx < totalSheets; sheetIdx++) {
+        const start = sheetIdx * STICKERS_PER_SHEET;
+        const sheetSlots = slots.slice(start, start + STICKERS_PER_SHEET);
+
+        // Lengkapi sisa slot pada lembar terakhir hingga 10 kotak agar grid 2x5 presisi
+        while (sheetSlots.length < STICKERS_PER_SHEET) {
+          sheetSlots.push({ type: 'filler' });
+        }
+
+        const stickersHtml = sheetSlots.map((slot, posInSheet) => {
+          const stickerNumber = start + posInSheet + 1;
+
+          if (slot.type === 'empty') {
+            return `
+              <div class="tj121-sticker slot-skipped ${borderClass} flex items-center justify-center">
+                <div class="no-print text-center text-[9px] text-slate-400 font-mono select-none">
+                  Slot #${stickerNumber} (Dilewati / Terpakai)
+                </div>
+              </div>
+            `;
+          }
+
+          if (slot.type === 'filler') {
+            return `
+              <div class="tj121-sticker slot-skipped ${borderClass} flex items-center justify-center">
+                <div class="no-print text-[9px] text-slate-300 font-mono select-none">
+                  Slot #${stickerNumber} (Kosong)
+                </div>
+              </div>
+            `;
+          }
+
+          const item = slot.item;
+          const isWebApply = item.requestType === 'WEB_APPLY';
+
+          return `
+            <div class="tj121-sticker ${borderClass}" data-id="${item.id}">
+              <!-- Kontrol Cepat Layar (Tersembunyi saat print) -->
+              <div class="no-print absolute top-0.5 right-0.5 z-10 flex items-center gap-0.5 bg-white/90 rounded px-1 shadow-2xs border border-slate-200">
+                <span class="text-[8px] font-mono text-slate-500">#${slot.printOrder}</span>
+                <button onclick="toggleSinglePrint('${item.id}')" title="Sembunyikan dari cetakan" class="text-[9px] text-slate-500 hover:text-amber-600 px-0.5">−</button>
+                <button onclick="removeKboItem('${item.id}')" title="Hapus KBO" class="text-[9px] text-slate-500 hover:text-rose-600 px-0.5">✕</button>
+              </div>
+
+              <!-- BARIS 1 (ATAS): Barcode Order ID (*...*) + KP? + Harga -->
+              <div class="flex items-start justify-between gap-1 border-b border-slate-400 pb-[0.6mm]">
+                <div class="flex flex-col items-start min-w-0 flex-1 overflow-hidden">
+                  <svg id="bc-order-${item.id}" class="barcode-svg"></svg>
+                  <span class="font-mono font-bold text-[7pt] leading-none text-black tracking-tight mt-[0.4mm] truncate max-w-full">
+                    ${item.orderId || '-'}
+                  </span>
+                </div>
+                <div class="flex flex-col items-end shrink-0 leading-none gap-[0.5mm]">
+                  <span class="font-mono font-extrabold text-[7pt] px-1 py-[0.3mm] rounded-[1mm] border ${
+                    item.keyPart === 'Y' ? 'border-black bg-slate-900 text-white' : 'border-slate-500 text-black'
+                  }">
+                    KP? ${item.keyPart}
+                  </span>
+                  ${item.formattedPrice ? `
+                    <span class="font-mono font-extrabold text-[7pt] text-black tracking-tight">
+                      ${item.formattedPrice}
+                    </span>
+                  ` : ''}
+                </div>
+              </div>
+
+              <!-- BARIS 2 (TENGAH ATAS): Barcode HQ RMA NO (*...*) + Teks HQ RMA NO -->
+              <div class="flex items-center justify-between gap-1.5 border-b border-slate-400 py-[0.6mm]">
+                <div class="min-w-0 flex-1 overflow-hidden">
+                  <svg id="bc-rma-${item.id}" class="barcode-svg"></svg>
+                </div>
+                <div class="text-right shrink-0 leading-none">
+                  <div class="text-[5.5pt] uppercase font-bold text-slate-600">HQ RMA NO</div>
+                  <div class="font-mono font-extrabold text-[8pt] text-black mt-[0.3mm]">${item.hqRmaNo || '-'}</div>
+                </div>
+              </div>
+
+              <!-- BARIS 3 (TENGAH BAWAH): NEW PART NO. + Barcode PN (*...*) + NEW PART DESC. -->
+              <div class="py-[0.5mm] border-b border-slate-400 flex flex-col justify-center overflow-hidden">
+                <div class="flex items-center justify-between gap-1 leading-none">
+                  <span class="font-mono font-extrabold text-[7.5pt] text-black truncate">${item.newPartNo || '-'}</span>
+                  <div class="shrink-0 overflow-hidden max-w-[38mm]">
+                    <svg id="bc-pn-${item.id}" class="barcode-svg"></svg>
+                  </div>
+                </div>
+                <div class="text-[6.5pt] font-semibold text-black leading-[1.12] truncate mt-[0.4mm]" title="${item.newPartDesc}">
+                  ${item.newPartDesc || '-'}
+                </div>
+              </div>
+
+              <!-- BARIS 4 (BAWAH): ENGINEER & REQUEST_TYPE -->
+              <div class="pt-[0.4mm] flex items-center justify-between gap-1 leading-none">
+                <div class="font-mono text-[6.8pt] text-black truncate">
+                  <span class="font-semibold text-slate-600">ENG:</span>
+                  <strong class="font-extrabold">${item.engineer || '-'}</strong>
+                </div>
+                <span class="font-mono font-extrabold text-[6.8pt] px-1 py-[0.2mm] rounded-[0.8mm] border ${
+                  isWebApply ? 'border-black bg-slate-200 text-black' : 'border-slate-500 text-black'
+                }">
+                  ${item.requestType || 'N/A'}
+                </span>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        sheetsHtml += `
+          <div class="tj121-sheet-wrapper">
+            <!-- Header Penanda Lembar Kertas (Hanya tampil di layar, hilang saat print) -->
+            <div class="no-print w-[153mm] flex items-center justify-between text-[11px] text-slate-600 font-medium mb-1.5 px-0.5">
+              <span class="font-bold text-slate-800">Lembar Stiker #${sheetIdx + 1} dari ${totalSheets} <span class="font-normal text-slate-500">(Tom & Jerry No. 121 — 153mm × 200mm)</span></span>
+              <span class="font-mono text-[10px] text-slate-500">2 Kolom × 5 Baris (75mm × 38mm)</span>
+            </div>
+
+            <!-- Kertas Stiker Fisik 153mm x 200mm -->
+            <div class="tj121-sheet">
+              ${stickersHtml}
+            </div>
+          </div>
+        `;
+      }
+
+      // Jika ada label yang tidak dicentang, tampilkan daftar ringkas di bawah kertas agar mudah dicentang kembali
+      const excludedItems = appState.kboQueue.filter(item => !item.selectedForPrint);
+      if (excludedItems.length > 0) {
+        sheetsHtml += `
+          <div class="no-print w-full max-w-2xl mt-2 bg-white border border-slate-200 rounded-xl p-3">
+            <div class="text-xs font-bold text-slate-700 mb-2">Label Tidak Dicetak (${excludedItems.length} item disembunyikan):</div>
+            <div class="flex flex-wrap gap-1.5">
+              ${excludedItems.map(ex => `
+                <button onclick="toggleSinglePrint('${ex.id}')" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-100 text-slate-700 hover:text-emerald-900 font-mono text-[11px] border border-slate-300 transition">
+                  + ${ex.kboFull}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      sheetsContainer.innerHTML = sheetsHtml;
+
+      // Render SVG Barcode Code 39 beresolusi tinggi dengan tinggi batang 11px - 17px
+      const barHeight = appState.barcodeHeight;
+
+      for (const item of printableItems) {
+        const orderCode = sanitizeCode39(item.orderId);
+        const rmaCode = sanitizeCode39(item.hqRmaNo);
+        const pnCode = sanitizeCode39(item.newPartNo);
+
+        if (orderCode) {
+          try {
+            JsBarcode(`#bc-order-${item.id}`, orderCode, {
+              format: 'CODE39',
+              width: 1.05,
+              height: barHeight,
+              displayValue: false,
+              margin: 0,
+              background: 'transparent',
+              lineColor: '#000000',
+            });
+          } catch (e) { console.warn('Barcode Order gagal:', e); }
+        }
+
+        if (rmaCode) {
+          try {
+            JsBarcode(`#bc-rma-${item.id}`, rmaCode, {
+              format: 'CODE39',
+              width: 1.05,
+              height: barHeight,
+              displayValue: false,
+              margin: 0,
+              background: 'transparent',
+              lineColor: '#000000',
+            });
+          } catch (e) { console.warn('Barcode RMA gagal:', e); }
+        }
+
+        if (pnCode) {
+          try {
+            JsBarcode(`#bc-pn-${item.id}`, pnCode, {
+              format: 'CODE39',
+              width: 0.9,
+              height: Math.max(11, barHeight - 1),
+              displayValue: false,
+              margin: 0,
+              background: 'transparent',
+              lineColor: '#000000',
+            });
+          } catch (e) { console.warn('Barcode PN gagal:', e); }
+        }
+      }
+
+      updatePrintSelectionCounters();
+    }
+
+    /**
+     * Mengatur jumlah stiker kosong yang dilewati di awal lembar #1 (0 - 9).
+     */
+    function updateStickerOffset(val) {
+      appState.stickerOffset = Math.max(0, Math.min(9, Number(val) || 0));
+      renderBarcodeLabels();
+    }
+
+    /**
+     * Mengaktifkan atau menonaktifkan garis potong/batas stiker (Border On/Off).
+     */
+    function setGuideBorder(show) {
+      appState.showGuideBorder = Boolean(show);
+      const btnOn = document.getElementById('btn-border-on');
+      const btnOff = document.getElementById('btn-border-off');
+
+      if (appState.showGuideBorder) {
+        btnOn.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold transition bg-slate-900 text-white';
+        btnOff.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold transition text-slate-600 hover:text-slate-900';
+      } else {
+        btnOff.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold transition bg-slate-900 text-white';
+        btnOn.className = 'px-2.5 py-1 rounded-lg text-xs font-semibold transition text-slate-600 hover:text-slate-900';
+      }
+
+      renderBarcodeLabels();
+    }
+
+    /**
+     * Memperbarui tinggi batang barcode secara real-time dari slider.
+     */
+    function updateBarcodeHeight(val) {
+      appState.barcodeHeight = Number(val);
+      document.getElementById('barcode-height-val').textContent = `${val}px`;
+      renderBarcodeLabels();
+    }
+
+    /**
+     * Mengubah status pilih cetak pada satu kartu label.
+     */
+    function toggleSinglePrint(id) {
+      const target = appState.kboQueue.find(item => item.id === id);
+      if (target) {
+        target.selectedForPrint = !target.selectedForPrint;
+        renderBarcodeLabels();
+        renderMappingTable();
+      }
+    }
+
+    /**
+     * Memilih atau membatalkan pilihan cetak untuk seluruh label.
+     */
+    function toggleSelectAllPrint(selectAll) {
+      appState.kboQueue.forEach(item => { item.selectedForPrint = selectAll; });
+      renderBarcodeLabels();
+      renderMappingTable();
+    }
+
+    function updatePrintSelectionCounters() {
+      const selectedCount = appState.kboQueue.filter(i => i.selectedForPrint).length;
+      document.getElementById('selected-print-count').textContent = selectedCount;
+      document.getElementById('total-print-count').textContent = appState.kboQueue.length;
+    }
+
+    /**
+     * Memicu dialog cetak browser dengan validasi pilihan label.
+     */
+    function triggerPrintLabels() {
+      const selectedCount = appState.kboQueue.filter(i => i.selectedForPrint).length;
+      if (selectedCount === 0) {
+        showToast('Pilih minimal 1 label untuk dicetak.', 'warning');
+        return;
+      }
+      window.print();
+    }
+
+    /**
+     * Merender tabel 15 kolom Sheet1 (Tab 2).
+     */
+    function renderMappingTable() {
+      const tbody = document.getElementById('mapping-table-body');
+      const query = document.getElementById('mapping-search-input').value.trim().toLowerCase();
+      const typeFilter = document.getElementById('mapping-type-filter').value;
+
+      const filtered = appState.kboQueue.filter(item => {
+        if (typeFilter !== 'ALL' && item.requestType !== typeFilter) return false;
+        if (!query) return true;
+        return (
+          item.kboFull.toLowerCase().includes(query) ||
+          item.hqRmaNo.toLowerCase().includes(query) ||
+          item.newPartNo.toLowerCase().includes(query) ||
+          item.newPartDesc.toLowerCase().includes(query) ||
+          item.engineer.toLowerCase().includes(query)
+        );
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="17" class="p-8 text-center text-slate-500">
+              Tidak ada data antrean KBO yang cocok dengan filter saat ini.
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((item, idx) => `
+        <tr class="hover:bg-slate-50 whitespace-nowrap ${!item.foundInDataList ? 'bg-amber-50/40' : ''}">
+          <td class="p-2 text-center">
+            <input type="checkbox" ${item.selectedForPrint ? 'checked' : ''} onchange="toggleSinglePrint('${item.id}')" class="w-3.5 h-3.5 rounded text-emerald-600" />
+          </td>
+          <td class="p-2 font-mono text-slate-500">${idx + 1}</td>
+          <td class="p-2 font-mono font-bold text-slate-900">
+            ${item.kboFull}
+            ${!item.foundInDataList ? '<span class="ml-1 px-1.5 py-0.5 text-[10px] rounded bg-amber-100 text-amber-800" title="Tidak ditemukan di Data List">Manual</span>' : ''}
+          </td>
+          <td class="p-2 font-mono text-[11px] font-semibold text-amber-800 bg-amber-50/60">
+            ${item.allocatedDateFormatted}
+          </td>
+          <td class="p-2 font-mono text-slate-600">${item.prefix}</td>
+          <td class="p-2 font-mono font-semibold text-blue-700">${item.orderId}</td>
+          <td class="p-2 font-mono text-slate-500">${item.orderIdBarcodeText}</td>
+          <td class="p-2 font-mono font-semibold text-slate-900">${item.hqRmaNo || '-'}</td>
+          <td class="p-2 font-mono font-semibold text-slate-900">${item.newPartNo || '-'}</td>
+          <td class="p-2 max-w-xs truncate text-slate-700" title="${item.newPartDesc}">${item.newPartDesc || '-'}</td>
+          <td class="p-2 font-mono text-slate-800">${item.engineer || '-'}</td>
+          <td class="p-2 text-center">
+            <span class="px-1.5 py-0.5 rounded font-mono font-bold text-[11px] ${item.keyPart === 'Y' ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-700'}">
+              ${item.keyPart}
+            </span>
+          </td>
+          <td class="p-2 font-mono text-slate-500">${item.rmaBarcodeText || '-'}</td>
+          <td class="p-2 font-mono text-slate-500">${item.pnBarcodeText || '-'}</td>
+          <td class="p-2">
+            <span class="px-2 py-0.5 rounded font-mono font-semibold text-[11px] ${item.requestType === 'WEB_APPLY' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}">
+              ${item.requestType || '-'}
+            </span>
+          </td>
+          <td class="p-2 text-right font-mono font-bold text-emerald-700">${item.formattedPrice || '-'}</td>
+          <td class="p-2 text-center">
+            <button onclick="removeKboItem('${item.id}')" class="px-2 py-1 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold">
+              Hapus
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    /**
+     * Merender tabel Pencarian Cepat Pricelist (dengan pembatasan 50 baris teratas agar super cepat).
+     */
+    function renderPricelistTable() {
+      const tbody = document.getElementById('pricelist-table-body');
+      const query = document.getElementById('pricelist-search-input').value.trim().toLowerCase();
+
+      let matches = [];
+      if (!query) {
+        matches = appState.pricelistArray.slice(0, 30);
+      } else {
+        for (let i = 0; i < appState.pricelistArray.length; i++) {
+          const item = appState.pricelistArray[i];
+          if (
+            item.partNumber.toLowerCase().includes(query) ||
+            item.description.toLowerCase().includes(query)
+          ) {
+            matches.push(item);
+            if (matches.length >= 60) break;
+          }
+        }
+      }
+
+      if (matches.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="3" class="p-4 text-center text-slate-500">Part Number tidak ditemukan di Pricelist.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = matches.map(item => `
+        <tr class="hover:bg-amber-50/40">
+          <td class="p-2 font-mono font-semibold text-slate-900 whitespace-nowrap">${item.partNumber}</td>
+          <td class="p-2 text-slate-700">${item.description || '-'}</td>
+          <td class="p-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">${formatIDR(item.price)}</td>
+        </tr>
+      `).join('');
+    }
+
+    /**
+     * Merender tabel Data List dengan paginasi agar ribuan baris tetap ringan.
+     */
+    function renderDataListTable(page = 1) {
+      appState.dataListPage = page;
+      const tbody = document.getElementById('datalist-table-body');
+      const query = document.getElementById('datalist-search-input').value.trim().toLowerCase();
+      const statusFilter = document.getElementById('datalist-status-filter').value;
+
+      const filtered = appState.dataList.filter(row => {
+        if (statusFilter !== 'ALL' && row.STATUS2 !== statusFilter) return false;
+        if (!query) return true;
+        return (
+          row.KBO_NO.toLowerCase().includes(query) ||
+          row.RMA_NO.toLowerCase().includes(query) ||
+          row.ITEM_SN.toLowerCase().includes(query) ||
+          row.MODEL.toLowerCase().includes(query) ||
+          row.CUSTOMER_NAME.toLowerCase().includes(query) ||
+          row.NEW_PART_NO.toLowerCase().includes(query)
+        );
+      });
+
+      const total = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(total / appState.dataListPageSize));
+      if (appState.dataListPage > totalPages) appState.dataListPage = totalPages;
+
+      const startIdx = (appState.dataListPage - 1) * appState.dataListPageSize;
+      const slice = filtered.slice(startIdx, startIdx + appState.dataListPageSize);
+
+      document.getElementById('datalist-pagination-info').textContent = total === 0
+        ? 'Menampilkan 0 baris'
+        : `Menampilkan ${startIdx + 1} - ${Math.min(startIdx + appState.dataListPageSize, total)} dari ${total.toLocaleString('id-ID')} baris`;
+
+      document.getElementById('datalist-prev-btn').disabled = appState.dataListPage <= 1;
+      document.getElementById('datalist-next-btn').disabled = appState.dataListPage >= totalPages;
+
+      if (slice.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="13" class="p-6 text-center text-slate-500">Tidak ada baris Data List yang sesuai pencarian.</td></tr>`;
+        return;
+      }
+
+      const queuedKboSet = new Set(appState.kboQueue.map(q => q.kboFull));
+
+      tbody.innerHTML = slice.map(row => {
+        const alreadyQueued = queuedKboSet.has(row.KBO_NO);
+        return `
+          <tr class="hover:bg-slate-50 whitespace-nowrap">
+            <td class="p-2">
+              <button onclick="addSingleKboToQueue('${row.KBO_NO}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                alreadyQueued
+                  ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
+                  : 'bg-blue-600 text-white hover:bg-blue-500'
+              }">
+                ${alreadyQueued ? '+ Tambah Lagi' : '+ Tambah ke Label'}
+              </button>
+            </td>
+            <td class="p-2 font-mono font-bold text-slate-900">${row.KBO_NO}</td>
+            <td class="p-2 font-mono text-[11px] font-semibold text-amber-800">${row.ALLOCATED_DATE_FMT || '-'}</td>
+            <td class="p-2 font-mono text-slate-800">${row.RMA_NO || '-'}</td>
+            <td class="p-2">
+              <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${row.STATUS2 === 'ALLOCATED' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-700'}">
+                ${row.STATUS2 || '-'}
+              </span>
+            </td>
+            <td class="p-2 font-mono text-slate-700">${row.REQUEST_TYPE || '-'}</td>
+            <td class="p-2 font-mono font-semibold text-slate-900">${row.NEW_PART_NO || '-'}</td>
+            <td class="p-2 max-w-xs truncate text-slate-700" title="${row.NEW_PART_DESC}">${row.NEW_PART_DESC || '-'}</td>
+            <td class="p-2 text-center font-mono font-bold">${row.IS_KEY_PART || '-'}</td>
+            <td class="p-2 font-mono text-slate-800">${row.APPLICANT || '-'}</td>
+            <td class="p-2 text-slate-700">${row.MODEL || '-'}</td>
+            <td class="p-2 font-mono text-slate-600">${row.ITEM_SN || '-'}</td>
+            <td class="p-2 text-slate-700">${row.CUSTOMER_NAME || '-'}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function changeDataListPage(delta) {
+      renderDataListTable(appState.dataListPage + delta);
+    }
+
+    /**
+     * Menambahkan satu nomor KBO ke antrean cetak.
+     */
+    function addSingleKboToQueue(kboNo) {
+      const record = buildQueueRecord(kboNo);
+      appState.kboQueue.push(record);
+      recomputeAndRenderAll();
+      showToast(`KBO ${record.kboFull} ditambahkan ke antrean label.`, 'success');
+    }
+
+    /**
+     * Menghapus satu item dari antrean KBO.
+     */
+    function removeKboItem(id) {
+      appState.kboQueue = appState.kboQueue.filter(item => item.id !== id);
+      recomputeAndRenderAll();
+    }
+
+    /**
+     * Mengosongkan seluruh antrean KBO.
+     */
+    function clearKboQueue() {
+      appState.kboQueue = [];
+      recomputeAndRenderAll();
+      showToast('Seluruh antrean KBO telah dikosongkan.', 'info');
+    }
+
+    /**
+     * Mengimpor otomatis baris dari Data List (status ALLOCATED atau semua) ke antrean KBO.
+     */
+    function importFromDataList(mode) {
+      if (appState.dataList.length === 0) {
+        showToast('Data List masih kosong.', 'warning');
+        return;
+      }
+      const rows = mode === 'ALLOCATED'
+        ? appState.dataList.filter(r => r.STATUS2 === 'ALLOCATED')
+        : appState.dataList;
+
+      if (rows.length === 0) {
+        showToast('Tidak ada baris berstatus ALLOCATED di Data List.', 'warning');
+        return;
+      }
+
+      appState.kboQueue = rows.map(r => buildQueueRecord(r.KBO_NO));
+      recomputeAndRenderAll();
+      showToast(`Berhasil memuat ${appState.kboQueue.length} label dari Data List.`, 'success');
+    }
+
+    /**
+     * Kontrol Modal Tambah / Bulk Paste KBO.
+     */
+    function openBulkKboModal() {
+      document.getElementById('bulk-kbo-modal').classList.remove('hidden');
+      document.getElementById('bulk-kbo-textarea').focus();
+    }
+
+    function closeBulkKboModal() {
+      document.getElementById('bulk-kbo-modal').classList.add('hidden');
+      document.getElementById('bulk-kbo-textarea').value = '';
+    }
+
+    function processBulkKboInput() {
+      const rawText = document.getElementById('bulk-kbo-textarea').value;
+      const replaceMode = document.getElementById('bulk-kbo-replace-mode').checked;
+
+      const tokens = rawText
+        .split(/[\r\n,\s;]+/)
+        .map(t => t.trim().toUpperCase())
+        .filter(Boolean);
+
+      if (tokens.length === 0) {
+        showToast('Masukkan minimal satu nomor KBO.', 'warning');
+        return;
+      }
+
+      const newItems = tokens.map(kbo => buildQueueRecord(kbo));
+      if (replaceMode) {
+        appState.kboQueue = newItems;
+      } else {
+        appState.kboQueue.push(...newItems);
+      }
+
+      closeBulkKboModal();
+      recomputeAndRenderAll();
+      switchTab('labels');
+      showToast(`${newItems.length} nomor KBO berhasil diproses.`, 'success');
+    }
+
+    /**
+     * Navigasi antar 3 tab utama aplikasi.
+     */
+    function switchTab(tabName) {
+      const tabs = ['labels', 'mapping', 'lookup'];
+      tabs.forEach(t => {
+        const contentEl = document.getElementById(`tab-content-${t}`);
+        const btnEl = document.getElementById(`tab-btn-${t}`);
+        if (t === tabName) {
+          contentEl.classList.remove('hidden');
+          btnEl.classList.remove('text-slate-600', 'hover:bg-slate-100');
+          btnEl.classList.add('bg-slate-900', 'text-white');
+        } else {
+          contentEl.classList.add('hidden');
+          btnEl.classList.add('text-slate-600', 'hover:bg-slate-100');
+          btnEl.classList.remove('bg-slate-900', 'text-white');
+        }
+      });
+
+      if (tabName === 'labels') {
+        renderBarcodeLabels();
+      }
+    }
+
+    /**
+     * Mengekspor hasil mapping Sheet1 kembali ke file Excel (.xlsx).
+     */
+    function exportToExcel() {
+      if (appState.kboQueue.length === 0) {
+        showToast('Tidak ada data antrean KBO untuk diekspor.', 'warning');
+        return;
+      }
+
+      const sheet1Rows = appState.kboQueue.map(item => ({
+        'KBO LENGKAP': item.kboFull,
+        'ALLOCATED DATE': item.allocatedDateFormatted,
+        'Prefix': item.prefix,
+        'ORDER ID 9 digit': item.orderId,
+        'Order ID Lengkap': item.orderIdBarcodeText,
+        'HQ RMA NO': item.hqRmaNo,
+        'NEW PART NO.': item.newPartNo,
+        'NEW PART DESC.': item.newPartDesc,
+        'ENGINEER': item.engineer,
+        'KeyPart?': item.keyPart,
+        'RMA BARCODE': item.rmaBarcodeText,
+        'PN barcode': item.pnBarcodeText,
+        'REQUEST_TYPE': item.requestType,
+        'Price': item.rawPrice !== null ? item.rawPrice : '',
+        'Price Formatted': item.formattedPrice || '',
+      }));
+
+      const wb = XLSX.utils.book_new();
+      const wsSheet1 = XLSX.utils.json_to_sheet(sheet1Rows);
+      XLSX.utils.book_append_sheet(wb, wsSheet1, 'Sheet1_Hasil');
+
+      const timestamp = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `RSP_ALLOCATED_BARCODE_${timestamp}.xlsx`);
+      showToast('File Excel hasil mapping berhasil diunduh.', 'success');
+    }
+
+    // Inisialisasi aplikasi saat halaman selesai dimuat
+    window.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('input-excel-main')?.addEventListener('change', handleMainExcelUpload);
+      document.getElementById('input-excel-pricelist')?.addEventListener('change', handleSeparatePricelistUpload);
+      resetToSampleData();
+    });
+  </script>
+</body>
+</html>
